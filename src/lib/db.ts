@@ -3,7 +3,15 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { seedIfEmpty } from './seed';
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+// Vercel serverless: only /tmp is writable, so the DB + uploads live there.
+// Data on /tmp is per-instance and does not persist across cold starts —
+// for real use, deploy on a VPS or set DATABASE_DIR to a hosted volume.
+// Locally (and on a VPS) the data folder next to the project is used.
+const DATA_DIR =
+  process.env.DATABASE_DIR ||
+  (process.env.VERCEL === '1'
+    ? path.join('/tmp', 'school-ms-data')
+    : path.join(process.cwd(), 'data'));
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 const DB_PATH = path.join(DATA_DIR, 'school.db');
 export const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');

@@ -1,0 +1,9 @@
+node_modules
+.next
+out
+data/
+public/icons/*.png
+*.log
+.env*
+.DS_Store
+*.local

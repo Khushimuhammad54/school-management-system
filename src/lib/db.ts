@@ -1,12 +1,27 @@
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import fs from 'node:fs';
+import LibsqlDatabase from 'libsql';
 import { seedIfEmpty } from './seed';
 
-// Vercel serverless: only /tmp is writable, so the DB + uploads live there.
-// Data on /tmp is per-instance and does not persist across cold starts —
-// for real use, deploy on a VPS or set DATABASE_DIR to a hosted volume.
-// Locally (and on a VPS) the data folder next to the project is used.
+// ---------------------------------------------------------------------------
+// Database layer — two backends, one sync API
+//
+// Local (default, unchanged): node:sqlite file database. Data lives in
+// ./data (or DATABASE_DIR, or /tmp on Vercel — see below).
+//
+// Hosted (when TURSO_DATABASE_URL is set): Turso via the native `libsql`
+// package — the same sync engine @libsql/client uses for local/replica
+// databases. Why the native package and not @libsql/client directly?
+// @libsql/client's public API is async-only (execute() returns a Promise),
+// while all 66 getDb() call sites in this codebase use the database
+// synchronously (db.prepare(sql).get()/all()/run(), db.exec()). The native
+// `libsql` Database exposes the identical better-sqlite3-compatible sync API
+// and speaks to a remote Turso database with blocking HTTP calls, so no
+// other file had to change. @libsql/client stays installed (its dependency)
+// for future async use.
+// ---------------------------------------------------------------------------
+
 const DATA_DIR =
   process.env.DATABASE_DIR ||
   (process.env.VERCEL === '1'
@@ -17,13 +32,10 @@ const DB_PATH = path.join(DATA_DIR, 'school.db');
 export const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
-let _db: DatabaseSync | null = null;
+const TURSO_URL = process.env.TURSO_DATABASE_URL;
+const TURSO_TOKEN = process.env.TURSO_AUTH_TOKEN;
 
-export function getDb(): DatabaseSync {
-  if (_db) return _db;
-  const db = new DatabaseSync(DB_PATH);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-  db.exec(`
+const SCHEMA_SQL = `
     CREATE TABLE IF NOT EXISTS settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       academy_name TEXT DEFAULT 'My Academy',
@@ -217,8 +229,104 @@ export function getDb(): DatabaseSync {
     );
     INSERT OR IGNORE INTO settings (id, academy_name) VALUES (1, 'My Academy');
     INSERT OR IGNORE INTO sms_settings (id) VALUES (1);
-  `);
-  _db = db;
-  seedIfEmpty(db);
-  return db;
+  `;
+
+type LibsqlDb = InstanceType<typeof LibsqlDatabase>;
+
+/** libsql rows carry a non-standard `_metadata` field — strip it so callers
+ *  (and JSON responses) see plain row objects exactly like node:sqlite. */
+function stripMetadata(row: unknown): unknown {
+  if (row !== null && typeof row === 'object' && '_metadata' in (row as Record<string, unknown>)) {
+    const { _metadata, ...rest } = row as Record<string, unknown>;
+    return rest;
+  }
+  return row;
+}
+
+/**
+ * Wrap a native libsql Database so it matches the DatabaseSync call shapes
+ * used across the codebase: prepare(sql).get(...args) / .all(...args) /
+ * .run(...args) -> { changes, lastInsertRowid: number }, and exec(sql).
+ */
+function wrapLibsql(db: LibsqlDb): DatabaseSync {
+  const shim = {
+    prepare(sql: string) {
+      const stmt = db.prepare(sql);
+      return {
+        get(...params: unknown[]) {
+          return stripMetadata(stmt.get(...params));
+        },
+        all(...params: unknown[]) {
+          return (stmt.all(...params) as unknown[]).map(stripMetadata);
+        },
+        run(...params: unknown[]) {
+          const res = stmt.run(...params);
+          return { changes: res.changes, lastInsertRowid: Number(res.lastInsertRowid) };
+        },
+      };
+    },
+    exec(sql: string) {
+      db.exec(sql);
+    },
+  };
+  return shim as unknown as DatabaseSync;
+}
+
+/** Run the schema one statement at a time (safer over a remote connection
+ *  than a single multi-statement batch). No PRAGMAs — Turso does not need
+ *  journal_mode/foreign_keys settings. */
+function execSchemaRemote(db: LibsqlDb): void {
+  for (const part of SCHEMA_SQL.split(';')) {
+    const stmt = part.trim();
+    if (stmt) db.exec(stmt);
+  }
+}
+
+/**
+ * Open the Turso-backed database.
+ * - `file:...` URL: plain local file through the same libsql engine
+ *   (used for local testing without a remote database).
+ * - `libsql://` / `https://` URL: remote Turso database, authenticated
+ *   with TURSO_AUTH_TOKEN.
+ */
+function openTursoDb(): DatabaseSync {
+  const url = TURSO_URL as string;
+  let db: LibsqlDb;
+  if (url.startsWith('file:')) {
+    const filePath = url.replace(/^file:\/\//, '').replace(/^file:/, '');
+    const resolved = path.isAbsolute(filePath)
+      ? filePath
+      : path.join(process.cwd(), filePath);
+    const dir = path.dirname(resolved);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    db = new LibsqlDatabase(resolved);
+  } else {
+    if (!TURSO_TOKEN) {
+      throw new Error(
+        'TURSO_DATABASE_URL is set but TURSO_AUTH_TOKEN is missing. ' +
+          'Set TURSO_AUTH_TOKEN to the Turso database auth token.'
+      );
+    }
+    // The bundled libsql types omit the runtime-supported `authToken`
+    // option (see libsql/index.js: databaseOpenWithSync / databaseOpen).
+    db = new LibsqlDatabase(url, { authToken: TURSO_TOKEN } as never);
+  }
+  execSchemaRemote(db);
+  return wrapLibsql(db);
+}
+
+let _db: DatabaseSync | null = null;
+
+export function getDb(): DatabaseSync {
+  if (_db) return _db;
+  if (TURSO_URL) {
+    _db = openTursoDb();
+  } else {
+    const db = new DatabaseSync(DB_PATH);
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+    db.exec(SCHEMA_SQL);
+    _db = db;
+  }
+  seedIfEmpty(_db);
+  return _db;
 }

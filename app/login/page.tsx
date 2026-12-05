@@ -5,20 +5,39 @@ import { useRouter } from 'next/navigation';
 
 type Portal = 'admin' | 'teacher' | 'student';
 
-const PORTALS: { id: Portal; label: string; hint: string }[] = [
-  { id: 'admin', label: 'Administrator', hint: 'Selected portal: Administrator' },
-  { id: 'teacher', label: 'Teacher', hint: 'Selected portal: Teacher' },
-  { id: 'student', label: 'Student / Parent Panel', hint: 'Selected portal: Student / Parent Panel' },
+interface Person {
+  username: string;
+  displayName: string;
+  role: string;
+}
+
+const PORTALS: { id: Portal; label: string }[] = [
+  { id: 'admin', label: 'Administrator' },
+  { id: 'teacher', label: 'Teacher' },
+  { id: 'student', label: 'Student / Parent Panel' },
 ];
 
+const ROLE_LABELS: Record<string, string> = {
+  student: 'Student',
+  parent: 'Parent',
+  teacher: 'Teacher',
+  admin: 'Administrator',
+};
+
+/**
+ * No-password entry — the three portal buttons open the panels directly.
+ * Tapping a portal creates a real session for that identity (POST
+ * /api/auth/guest-login), so the dashboard and all APIs work unchanged.
+ * The Student / Parent Panel button shows a picker when more than one
+ * person can use it. To bring password login back, restore the
+ * username/password form here and delete /api/auth/guest-login.
+ */
 export default function LoginPage() {
   const router = useRouter();
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [portal, setPortal] = useState<Portal | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(true);
+  const [picker, setPicker] = useState<{ portal: Portal; people: Person[] } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -43,19 +62,23 @@ export default function LoginPage() {
     };
   }, [router]);
 
-  async function onSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function openPortal(portal: Portal, username?: string) {
     setError('');
     setLoading(true);
+    setPicker(null);
     try {
-      const res = await fetch('/api/auth/login', {
+      const res = await fetch('/api/auth/guest-login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ portal, username }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        setError(data.error || 'Login failed. Please try again.');
+        setError(data.error || 'Could not open this panel. Please try again.');
+        return;
+      }
+      if (data.needsPicker) {
+        setPicker({ portal, people: data.people });
         return;
       }
       router.replace('/dashboard');
@@ -78,54 +101,44 @@ export default function LoginPage() {
     );
   }
 
-  const selected = PORTALS.find((p) => p.id === portal);
-
   return (
     <div className="auth-wrap">
       <div className="auth-card">
         <h1>School Management System</h1>
-        <form onSubmit={onSubmit}>
-          <label className="label" htmlFor="username">Username</label>
-          <input
-            id="username"
-            className="input"
-            type="text"
-            autoComplete="username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            required
-          />
-          <label className="label" htmlFor="password">Password</label>
-          <input
-            id="password"
-            className="input"
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-          {error && <div className="error">{error}</div>}
-          <div className="btn-row">
-            <button className="btn" type="submit" disabled={loading} style={{ width: '100%' }}>
-              {loading ? 'Logging in…' : 'Log In'}
-            </button>
-          </div>
-        </form>
+        <p className="muted" style={{ textAlign: 'center' }}>Tap a panel to open it — no login needed.</p>
+        {error && <div className="error">{error}</div>}
         <div className="role-picker">
           {PORTALS.map((p) => (
             <button
               key={p.id}
               type="button"
-              className={`role-btn${portal === p.id ? ' selected' : ''}`}
-              onClick={() => setPortal(p.id)}
-              aria-pressed={portal === p.id}
+              className="role-btn"
+              onClick={() => openPortal(p.id)}
+              disabled={loading}
             >
               {p.label}
             </button>
           ))}
         </div>
-        {selected && <p className="muted" style={{ textAlign: 'center', marginTop: 10 }}>{selected.hint}</p>}
+        {picker && (
+          <div style={{ marginTop: 18 }}>
+            <p className="muted" style={{ textAlign: 'center' }}>Choose who to open the panel for:</p>
+            <div className="btn-row" style={{ flexDirection: 'column' }}>
+              {picker.people.map((person) => (
+                <button
+                  key={person.username}
+                  type="button"
+                  className="btn"
+                  onClick={() => openPortal(picker.portal, person.username)}
+                  disabled={loading}
+                  style={{ width: '100%' }}
+                >
+                  {person.displayName} — {ROLE_LABELS[person.role] ?? person.role}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

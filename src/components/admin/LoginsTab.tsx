@@ -59,6 +59,10 @@ export default function LoginsTab({ user }: { user: SessionUser }) {
   const [parentPhone, setParentPhone] = useState('');
   const [resetId, setResetId] = useState<number | null>(null);
   const [resetPw, setResetPw] = useState('');
+  const [allPw, setAllPw] = useState('');
+  const [allPwConfirm, setAllPwConfirm] = useState('');
+  const [allPwArmed, setAllPwArmed] = useState(false);
+  const [allPwBusy, setAllPwBusy] = useState(false);
 
   const load = useCallback(async () => {
     setError('');
@@ -181,6 +185,39 @@ export default function LoginsTab({ user }: { user: SessionUser }) {
       setResetPw('');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not reset password.');
+    }
+  }
+
+  async function resetAllPasswords() {
+    setError('');
+    setMsg('');
+    if (allPw.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+    if (allPw !== allPwConfirm) {
+      setError('Passwords do not match.');
+      return;
+    }
+    if (!allPwArmed) {
+      setAllPwArmed(true);
+      return;
+    }
+    setAllPwBusy(true);
+    try {
+      const data = await postJson('/api/admin/reset-all-passwords', {
+        password: allPw,
+        confirmPassword: allPwConfirm,
+      });
+      setMsg(`Password reset for ${data.updated} portal account${data.updated === 1 ? '' : 's'}.`);
+      setAllPw('');
+      setAllPwConfirm('');
+      setAllPwArmed(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not reset passwords.');
+      setAllPwArmed(false);
+    } finally {
+      setAllPwBusy(false);
     }
   }
 
@@ -334,6 +371,67 @@ export default function LoginsTab({ user }: { user: SessionUser }) {
             </table>
           </div>
         )}
+      </div>
+
+      <div className="card" style={{ borderColor: '#dc2626' }}>
+        <h3>Reset All Passwords</h3>
+        <p className="muted">
+          Set one shared password for every portal account (Administrator, Teacher and Student / Parent Panel).
+          Everyone will sign in with this password from now on. Accounts already signed in stay signed in until
+          they log out. This cannot be undone — make sure you share the new password with everyone who needs it.
+        </p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            resetAllPasswords();
+          }}
+        >
+          <div className="form-row">
+            <div>
+              <label className="label" htmlFor="ra-password">New Password (min 6 characters)</label>
+              <input
+                id="ra-password"
+                className="input"
+                type="password"
+                value={allPw}
+                onChange={(e) => {
+                  setAllPw(e.target.value);
+                  setAllPwArmed(false);
+                }}
+                required
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="ra-confirm">Confirm New Password</label>
+              <input
+                id="ra-confirm"
+                className="input"
+                type="password"
+                value={allPwConfirm}
+                onChange={(e) => {
+                  setAllPwConfirm(e.target.value);
+                  setAllPwArmed(false);
+                }}
+                required
+              />
+            </div>
+          </div>
+          <div className="btn-row">
+            <button className="btn btn-danger" type="submit" disabled={allPwBusy}>
+              {allPwBusy ? 'Resetting…' : allPwArmed ? 'Click Again to Confirm Reset' : 'Reset All Passwords'}
+            </button>
+            {allPwArmed && (
+              <button
+                className="btn btn-secondary"
+                type="button"
+                onClick={() => setAllPwArmed(false)}
+                disabled={allPwBusy}
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+        </form>
       </div>
 
       <div className="card">

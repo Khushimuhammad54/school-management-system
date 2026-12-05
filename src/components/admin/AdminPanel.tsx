@@ -22,9 +22,11 @@ const SmsTab = dynamic(() => import('@/components/admin/SmsTab'), { ssr: false }
 const GroupsTab = dynamic(() => import('@/components/admin/GroupsTab'), { ssr: false });
 const OnlineClassesTab = dynamic(() => import('@/components/admin/OnlineClassesTab'), { ssr: false });
 const LoginsTab = dynamic(() => import('@/components/admin/LoginsTab'), { ssr: false });
+const ViewPanelsTab = dynamic(() => import('@/components/admin/ViewPanelsTab'), { ssr: false });
 
 const TABS = [
   'Dashboard',
+  'View Panels',
   'Students',
   'Teachers',
   'Classes',
@@ -231,6 +233,7 @@ export default function AdminPanel({ user }: { user: SessionUser }) {
       )}
 
       {tab === 'Students' && <StudentsTab user={user} />}
+      {tab === 'View Panels' && <ViewPanelsTab user={user} />}
       {tab === 'Teachers' && <TeachersTab user={user} />}
       {tab === 'Classes' && <ClassesTab user={user} />}
       {tab === 'Timetable' && <TimetableTab user={user} />}

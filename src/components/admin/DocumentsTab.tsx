@@ -44,11 +44,14 @@ export default function DocumentsTab({
   ownerType,
   ownerId,
   ownerName,
+  readOnly = false,
 }: {
   user: SessionUser;
   ownerType: OwnerType;
   ownerId: number;
   ownerName: string;
+  /** When true (admin view-as mode) the upload form and Delete buttons are hidden. */
+  readOnly?: boolean;
 }) {
   const [docs, setDocs] = useState<DocRow[]>([]);
   const [checklist, setChecklist] = useState<ChecklistItem[]>([]);
@@ -140,44 +143,46 @@ export default function DocumentsTab({
         ))}
       </div>
 
-      <form onSubmit={upload}>
-        <div className="form-row">
-          <div>
-            <label className="label" htmlFor={`doc-type-${ownerType}-${ownerId}`}>
-              Document Type
-            </label>
-            <select
-              id={`doc-type-${ownerType}-${ownerId}`}
-              className="select"
-              value={docType}
-              onChange={(e) => setDocType(e.target.value)}
-            >
-              {types.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
+      {!readOnly && (
+        <form onSubmit={upload}>
+          <div className="form-row">
+            <div>
+              <label className="label" htmlFor={`doc-type-${ownerType}-${ownerId}`}>
+                Document Type
+              </label>
+              <select
+                id={`doc-type-${ownerType}-${ownerId}`}
+                className="select"
+                value={docType}
+                onChange={(e) => setDocType(e.target.value)}
+              >
+                {types.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor={`doc-file-${ownerType}-${ownerId}`}>
+                File (PDF or photo, up to 8MB)
+              </label>
+              <input
+                id={`doc-file-${ownerType}-${ownerId}`}
+                className="input"
+                type="file"
+                accept="application/pdf,image/jpeg,image/png,image/webp,image/gif"
+                onChange={(e) => setFile(e.target.files?.[0] || null)}
+              />
+            </div>
           </div>
-          <div>
-            <label className="label" htmlFor={`doc-file-${ownerType}-${ownerId}`}>
-              File (PDF or photo, up to 8MB)
-            </label>
-            <input
-              id={`doc-file-${ownerType}-${ownerId}`}
-              className="input"
-              type="file"
-              accept="application/pdf,image/jpeg,image/png,image/webp,image/gif"
-              onChange={(e) => setFile(e.target.files?.[0] || null)}
-            />
+          <div className="btn-row">
+            <button type="submit" className="btn" disabled={uploading || !file}>
+              {uploading ? 'Uploading…' : 'Upload Document'}
+            </button>
           </div>
-        </div>
-        <div className="btn-row">
-          <button type="submit" className="btn" disabled={uploading || !file}>
-            {uploading ? 'Uploading…' : 'Upload Document'}
-          </button>
-        </div>
-      </form>
+        </form>
+      )}
 
       {loading ? (
         <p className="muted">Loading documents…</p>
@@ -212,9 +217,11 @@ export default function DocumentsTab({
                       >
                         View
                       </a>
-                      <button type="button" className="btn btn-danger btn-sm" onClick={() => removeDoc(d.id, d.file_name)}>
-                        Delete
-                      </button>
+                      {!readOnly && (
+                        <button type="button" className="btn btn-danger btn-sm" onClick={() => removeDoc(d.id, d.file_name)}>
+                          Delete
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>

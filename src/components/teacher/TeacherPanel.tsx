@@ -135,7 +135,19 @@ function paginate<T>(rows: T[], page: number): { pageRows: T[]; pages: number } 
   return { pageRows: rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE), pages };
 }
 
-export default function TeacherPanel({ user }: { user: SessionUser }) {
+export default function TeacherPanel({
+  user,
+  viewAs,
+}: {
+  user: SessionUser;
+  /**
+   * Admin view-as mode: show this teacher's panel read-only. Data is loaded
+   * from the admin view-as endpoint instead of /api/teacher, and every
+   * action that changes data is hidden or disabled.
+   */
+  viewAs?: { teacherId: number };
+}) {
+  const readOnly = Boolean(viewAs);
   const [tab, setTab] = useState<Tab>('home');
   const [data, setData] = useState<TeacherData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -173,7 +185,7 @@ export default function TeacherPanel({ user }: { user: SessionUser }) {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch('/api/teacher');
+      const res = await fetch(viewAs ? `/api/admin/view-as?type=teacher&id=${viewAs.teacherId}` : '/api/teacher');
       const d = await res.json();
       if (!res.ok || !d.ok) throw new Error(d.error || 'Could not load your teacher portal.');
       setData(d as TeacherData);
@@ -186,7 +198,7 @@ export default function TeacherPanel({ user }: { user: SessionUser }) {
     } finally {
       setLoading(false);
     }
-  }, [attClassId]);
+  }, [attClassId, viewAs?.teacherId]);
 
   useEffect(() => {
     load();
@@ -604,19 +616,21 @@ export default function TeacherPanel({ user }: { user: SessionUser }) {
               <input id="att-date" type="date" className="input" value={attDate} onChange={(e) => setAttDate(e.target.value)} />
             </div>
           </div>
-          <div className="tabs">
-            {(
-              [
-                ['manual', 'Manual Marking'],
-                ['photo', 'Photo Check-in'],
-                ['card', 'Card Scan'],
-              ] as const
-            ).map(([mode, label]) => (
-              <button key={mode} type="button" className={`tab${attMode === mode ? ' active' : ''}`} onClick={() => setAttMode(mode)}>
-                {label}
-              </button>
-            ))}
-          </div>
+          {!readOnly && (
+            <div className="tabs">
+              {(
+                [
+                  ['manual', 'Manual Marking'],
+                  ['photo', 'Photo Check-in'],
+                  ['card', 'Card Scan'],
+                ] as const
+              ).map(([mode, label]) => (
+                <button key={mode} type="button" className={`tab${attMode === mode ? ' active' : ''}`} onClick={() => setAttMode(mode)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
 
           {attMode === 'manual' && (
             <div>
@@ -642,6 +656,7 @@ export default function TeacherPanel({ user }: { user: SessionUser }) {
                               <select
                                 className="select"
                                 value={attMarks[s.id] || 'present'}
+                                disabled={readOnly}
                                 onChange={(e) => setAttMarks((prev) => ({ ...prev, [s.id]: e.target.value }))}
                               >
                                 <option value="present">Present</option>
@@ -655,11 +670,13 @@ export default function TeacherPanel({ user }: { user: SessionUser }) {
                       </tbody>
                     </table>
                   </div>
-                  <div className="btn-row">
-                    <button type="button" className="btn" onClick={saveAttendance} disabled={attSaving}>
-                      {attSaving ? 'Saving…' : 'Save Attendance'}
-                    </button>
-                  </div>
+                  {!readOnly && (
+                    <div className="btn-row">
+                      <button type="button" className="btn" onClick={saveAttendance} disabled={attSaving}>
+                        {attSaving ? 'Saving…' : 'Save Attendance'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -743,15 +760,18 @@ export default function TeacherPanel({ user }: { user: SessionUser }) {
                               min={0}
                               max={selectedExam.totalMarks}
                               value={val}
+                              disabled={readOnly}
                               onChange={(e) => setMarks((prev) => ({ ...prev, [s.id]: e.target.value }))}
                             />
                           </td>
                           <td>{pct !== null ? gradeFromPct(pct) : '—'}</td>
                           <td className="muted">{pct !== null ? `${pct}%` : '—'}</td>
                           <td>
-                            <button type="button" className="btn btn-sm" onClick={() => saveMark(s.id)} disabled={marksSaving || val === ''}>
-                              Save
-                            </button>
+                            {!readOnly && (
+                              <button type="button" className="btn btn-sm" onClick={() => saveMark(s.id)} disabled={marksSaving || val === ''}>
+                                Save
+                              </button>
+                            )}
                           </td>
                         </tr>
                       );
@@ -795,14 +815,17 @@ export default function TeacherPanel({ user }: { user: SessionUser }) {
                         <td>{l.leaveType}</td>
                         <td>{l.reason}</td>
                         <td>
-                          <div className="btn-row">
-                            <button type="button" className="btn btn-green btn-sm" onClick={() => reviewLeave(l.id, 'approved')}>
-                              Approve
-                            </button>
-                            <button type="button" className="btn btn-danger btn-sm" onClick={() => setRejectId(l.id)}>
-                              Reject
-                            </button>
-                          </div>
+                          {!readOnly && (
+                            <div className="btn-row">
+                              <button type="button" className="btn btn-green btn-sm" onClick={() => reviewLeave(l.id, 'approved')}>
+                                Approve
+                              </button>
+                              <button type="button" className="btn btn-danger btn-sm" onClick={() => setRejectId(l.id)}>
+                                Reject
+                              </button>
+                            </div>
+                          )}
+                          {readOnly && <span className="muted">Pending</span>}
                           {rejectId === l.id && (
                             <div>
                               <label className="label" htmlFor={`reject-note-${l.id}`}>
@@ -845,9 +868,10 @@ export default function TeacherPanel({ user }: { user: SessionUser }) {
             </div>
           </div>
 
-          <div className="card">
-            <h2>Apply for Leave</h2>
-            <form onSubmit={applyMyLeave}>
+          {!readOnly && (
+            <div className="card">
+              <h2>Apply for Leave</h2>
+              <form onSubmit={applyMyLeave}>
               <div className="form-row">
                 <div>
                   <label className="label" htmlFor="my-leave-from">
@@ -906,7 +930,8 @@ export default function TeacherPanel({ user }: { user: SessionUser }) {
                 </button>
               </div>
             </form>
-          </div>
+            </div>
+          )}
 
           <div className="card">
             <h2>My Leaves</h2>
@@ -987,15 +1012,16 @@ export default function TeacherPanel({ user }: { user: SessionUser }) {
       {tab === 'documents' && (
         <div className="card">
           <h2>My Documents</h2>
-          <DocumentsTab user={user} ownerType="teacher" ownerId={data.teacher.id} ownerName={data.teacher.name} />
+          <DocumentsTab user={user} ownerType="teacher" ownerId={data.teacher.id} ownerName={data.teacher.name} readOnly={readOnly} />
         </div>
       )}
 
       {tab === 'online' && (
         <div>
-          <div className="card">
-            <h2>Schedule a Live Class</h2>
-            <form onSubmit={scheduleOnline}>
+          {!readOnly && (
+            <div className="card">
+              <h2>Schedule a Live Class</h2>
+              <form onSubmit={scheduleOnline}>
               <div className="form-row">
                 <div>
                   <label className="label" htmlFor="oc-title">
@@ -1081,7 +1107,8 @@ export default function TeacherPanel({ user }: { user: SessionUser }) {
                 </button>
               </div>
             </form>
-          </div>
+            </div>
+          )}
           <div className="card">
             <h2>My Online Classes</h2>
             {myOnline.length === 0 && <p className="muted">No online classes scheduled yet.</p>}
@@ -1115,12 +1142,12 @@ export default function TeacherPanel({ user }: { user: SessionUser }) {
                       </td>
                       <td>
                         <div className="btn-row">
-                          {c.status === 'scheduled' && (
+                          {!readOnly && c.status === 'scheduled' && (
                             <button type="button" className="btn btn-green btn-sm" onClick={() => setOnlineStatus(c.id, 'start')}>
                               Start Live Class
                             </button>
                           )}
-                          {c.status === 'live' && (
+                          {!readOnly && c.status === 'live' && (
                             <button type="button" className="btn btn-danger btn-sm" onClick={() => setOnlineStatus(c.id, 'end')}>
                               End Class
                             </button>

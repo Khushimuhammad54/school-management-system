@@ -1,6 +1,7 @@
 import { getDb } from '@/lib/db';
 import { err, json, requireAuth } from '@/lib/auth';
-import { buildStudentPayload, isLinkedChild, STUDENT_DOC_CHECKLIST } from '@/lib/studentPayload';
+import { buildStudentPayload, isLinkedChild } from '@/lib/studentPayload';
+import { buildParentPayload } from '@/lib/parentPayload';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -23,60 +24,9 @@ export async function GET(req: Request) {
     return json({ ok: true, ...payload });
   }
 
-  const linked = db
-    .prepare(
-      `SELECT s.id, s.name, s.roll_no, s.photo_path, c.name AS class_name
-       FROM parent_children pc
-       JOIN students s ON s.id = pc.student_id
-       LEFT JOIN classes c ON c.id = s.class_id
-       WHERE pc.parent_user_id = ? ORDER BY s.name`
-    )
-    .all(auth.id) as {
-    id: number;
-    name: string;
-    roll_no: string;
-    photo_path: string;
-    class_name: string | null;
-  }[];
-
-  const children = linked.map((s) => {
-    const att = db
-      .prepare(`SELECT status FROM attendance WHERE student_id = ?`)
-      .all(s.id) as { status: string }[];
-    const present = att.filter((a) => a.status === 'present').length;
-    const attendancePct = att.length ? Math.round((present / att.length) * 1000) / 10 : 0;
-    const feeDue = (
-      db
-        .prepare(`SELECT COALESCE(SUM(amount - paid_amount), 0) AS due FROM fees WHERE student_id = ? AND status != 'paid'`)
-        .get(s.id) as { due: number }
-    ).due;
-    const pendingLeaves = (
-      db
-        .prepare(`SELECT COUNT(*) AS c FROM leaves WHERE student_id = ? AND status = 'pending'`)
-        .get(s.id) as { c: number }
-    ).c;
-    const uploaded = new Set(
-      (
-        db
-          .prepare(`SELECT doc_type FROM documents WHERE owner_type = 'student' AND owner_id = ?`)
-          .all(s.id) as { doc_type: string }[]
-      ).map((d) => d.doc_type)
-    );
-    const missingDocs = STUDENT_DOC_CHECKLIST.filter((t) => !uploaded.has(t));
-    return {
-      studentId: s.id,
-      name: s.name,
-      className: s.class_name ?? '',
-      rollNo: s.roll_no,
-      photoPath: s.photo_path,
-      attendancePct,
-      feeDue,
-      pendingLeaves,
-      missingDocs,
-    };
-  });
-
-  const totalFeesDue = children.reduce((sum, c) => sum + c.feeDue, 0);
+  const parentPayload = buildParentPayload(db, auth.id);
+  if (!parentPayload) return err('Parent account not found.', 404);
+  const { children, totalFeesDue } = parentPayload;
   return json({ ok: true, children, totalFeesDue });
 }
 

@@ -157,8 +157,22 @@ function driveEmbed(url: string): string | null {
   return m ? `https://drive.google.com/file/d/${m[1]}/preview` : null;
 }
 
-export default function StudentPanel({ user }: { user: SessionUser }) {
-  const isParent = user.role === 'parent';
+export default function StudentPanel({
+  user,
+  viewAs,
+}: {
+  user: SessionUser;
+  /**
+   * Admin view-as mode: show a student's panel, or a parent's panel with all
+   * their linked children, read-only. Data is loaded from the admin view-as
+   * endpoint instead of /api/student or /api/parent, and the leave
+   * application form is hidden.
+   */
+  viewAs?: { mode: 'student'; studentId: number } | { mode: 'parent'; parentId: number };
+}) {
+  const isParent = viewAs ? viewAs.mode === 'parent' : user.role === 'parent';
+  const readOnly = Boolean(viewAs);
+  const [childPayloads, setChildPayloads] = useState<Record<number, StudentPayload>>({});
   const [tab, setTab] = useState<Tab>('home');
   const [children, setChildren] = useState<ChildSummary[]>([]);
   const [totalFeesDue, setTotalFeesDue] = useState(0);
@@ -175,6 +189,19 @@ export default function StudentPanel({ user }: { user: SessionUser }) {
   const loadChild = useCallback(async (childId: number) => {
     setLoading(true);
     setError('');
+    // Admin view-as parent mode: the child's full record was preloaded with
+    // the parent payload — no extra request needed.
+    if (viewAs?.mode === 'parent') {
+      const payload = childPayloads[childId];
+      if (payload) {
+        setData(payload);
+        setSelectedChildId(childId);
+      } else {
+        setError('Could not load the student record.');
+      }
+      setLoading(false);
+      return;
+    }
     try {
       const res = await fetch(`/api/parent?childId=${childId}`);
       const d = await res.json();
@@ -186,7 +213,7 @@ export default function StudentPanel({ user }: { user: SessionUser }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [viewAs?.mode, childPayloads]);
 
   const loadOwn = useCallback(async () => {
     setLoading(true);
@@ -204,7 +231,51 @@ export default function StudentPanel({ user }: { user: SessionUser }) {
   }, []);
 
   // Initial load: student loads their own record; parent loads the children list.
+  // Admin view-as mode loads from the admin view-as endpoint instead.
   useEffect(() => {
+    if (viewAs?.mode === 'student') {
+      setLoading(true);
+      setError('');
+      fetch(`/api/admin/view-as?type=student&id=${viewAs.studentId}`)
+        .then((r) => r.json())
+        .then((d) => {
+          if (!d.ok) throw new Error(d.error || 'Could not load the student record.');
+          setData(d as StudentPayload);
+          setLoading(false);
+        })
+        .catch((e) => {
+          setError(e instanceof Error ? e.message : 'Could not load the student record.');
+          setLoading(false);
+        });
+      return;
+    }
+    if (viewAs?.mode === 'parent') {
+      setLoading(true);
+      setError('');
+      fetch(`/api/admin/view-as?type=parent&id=${viewAs.parentId}`)
+        .then((r) => r.json())
+        .then((d) => {
+          if (!d.ok) throw new Error(d.error || 'Could not load the parent record.');
+          setChildren(d.children as ChildSummary[]);
+          setTotalFeesDue(d.totalFeesDue as number);
+          const map: Record<number, StudentPayload> = {};
+          for (const [k, v] of Object.entries((d.childPayloads || {}) as Record<string, StudentPayload>)) {
+            if (v) map[Number(k)] = v;
+          }
+          setChildPayloads(map);
+          const first = (d.children as ChildSummary[])[0];
+          if (first && map[first.studentId]) {
+            setData(map[first.studentId]);
+            setSelectedChildId(first.studentId);
+          }
+          setLoading(false);
+        })
+        .catch((e) => {
+          setError(e instanceof Error ? e.message : 'Could not load the parent record.');
+          setLoading(false);
+        });
+      return;
+    }
     if (!isParent) {
       loadOwn();
       return;
@@ -226,7 +297,7 @@ export default function StudentPanel({ user }: { user: SessionUser }) {
         setError(e instanceof Error ? e.message : 'Could not load your children.');
         setLoading(false);
       });
-  }, [isParent, loadOwn, loadChild]);
+  }, [isParent, loadOwn, loadChild, viewAs]);
 
   const loadOnline = useCallback(async () => {
     if (!data?.profile.classId) return;
@@ -608,9 +679,10 @@ export default function StudentPanel({ user }: { user: SessionUser }) {
 
           {tab === 'leave' && (
             <div>
-              <div className="card">
-                <h2>Apply for Leave{isParent ? ` — ${data.profile.name}` : ''}</h2>
-                <form onSubmit={applyLeave}>
+              {!readOnly && (
+                <div className="card">
+                  <h2>Apply for Leave{isParent ? ` — ${data.profile.name}` : ''}</h2>
+                  <form onSubmit={applyLeave}>
                   <div className="form-row">
                     <div>
                       <label className="label" htmlFor="leave-from">
@@ -669,7 +741,8 @@ export default function StudentPanel({ user }: { user: SessionUser }) {
                     </button>
                   </div>
                 </form>
-              </div>
+                </div>
+              )}
               <div className="card">
                 <h2>Leave History</h2>
                 {data.leaves.length === 0 && <p className="muted">No leave applications yet.</p>}
@@ -717,7 +790,7 @@ export default function StudentPanel({ user }: { user: SessionUser }) {
               {data.missingDocs.length > 0 && (
                 <div className="error">Missing documents: {data.missingDocs.join(', ')}. Please submit them to the academy office.</div>
               )}
-              <DocumentsTab user={user} ownerType="student" ownerId={data.profile.id} ownerName={data.profile.name} />
+              <DocumentsTab user={user} ownerType="student" ownerId={data.profile.id} ownerName={data.profile.name} readOnly={readOnly} />
             </div>
           )}
 
